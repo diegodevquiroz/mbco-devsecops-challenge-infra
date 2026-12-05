@@ -101,7 +101,7 @@ terraform plan -var-file=production.tfvars
 | Identidades OIDC | `gh-mbco-reto-{infra,release,deploy}` | `bootstrap.sh` |
 | Resource Group | `rg-mbco-reto` (brazilsouth) | Terraform |
 | ACR | `acrmbcoreto<sufijo>` | Terraform |
-| AKS | `aks-mbco-reto` (1 nodo `Standard_D2s_v5`) | Terraform |
+| AKS | `aks-mbco-reto` (1 nodo `Standard_D2s_v4`) | Terraform |
 | Ingress NGINX | chart 4.15.1, namespace `ingress-nginx` | `aks-bootstrap` |
 | Namespace | `mbco-reto-ns` (Pod Security `restricted`) | `aks-bootstrap` |
 

@@ -4,7 +4,7 @@ resource "azurerm_kubernetes_cluster" "main" {
   #checkov:skip=CKV_AZURE_170:SKU Paid (SLA) tiene costo; clúster de laboratorio.
   #checkov:skip=CKV_AZURE_117:Disk Encryption Set requiere Key Vault y CMK (fuera del alcance); los discos usan cifrado de plataforma.
   #checkov:skip=CKV_AZURE_227:Encryption at host requiere registrar la feature en la suscripción.
-  #checkov:skip=CKV_AZURE_226:Standard_D2s_v5 no tiene disco temporal local para OS efímero.
+  #checkov:skip=CKV_AZURE_226:Standard_D2s_v4 no tiene disco temporal local para OS efímero.
   #checkov:skip=CKV_AZURE_232:Un único node pool por costo; aplicación y add-ons comparten nodos.
   #checkov:skip=CKV_AZURE_172:Secrets Store CSI Driver no se usa (la aplicación no consume secretos).
   #checkov:skip=CKV_AZURE_4:Container Insights / Log Analytics tiene costo; los logs de troubleshooting se capturan en el pipeline.

@@ -37,7 +37,7 @@ variable "aks_subnet_prefix" {
 variable "node_vm_size" {
   description = "AKS node VM size"
   type        = string
-  default     = "Standard_D2s_v5"
+  default     = "Standard_D2s_v4"
 }
 
 variable "node_count" {
