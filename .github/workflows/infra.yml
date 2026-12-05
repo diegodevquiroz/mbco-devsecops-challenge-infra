@@ -1,0 +1,78 @@
+# Infraestructura (plataforma: terraform-apply.yml@main + aks-bootstrap.yml@main). Terraform en la raíz del repo.
+#   Pull request -> fmt + validate + Checkov (sin credenciales ni acceso a Azure).
+#   Manual       -> plan | apply | destroy. Nada se aplica sin ejecución manual y aprobación del environment infrastructure.
+#   Tras un apply -> bootstrap del clúster: nodos Ready, Ingress NGINX y namespace con Pod Security restricted.
+name: Infrastructure
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Operación de Terraform
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+
+# Un único run de infraestructura a la vez (además del lock del state); nunca se cancela uno en curso.
+concurrency:
+  group: infrastructure
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  terraform:
+    name: Terraform
+    uses: diegodevquiroz/mbco-devsecops-challenge-workflows/.github/workflows/terraform-apply.yml@main
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      action: ${{ github.event_name == 'pull_request' && 'validate' || inputs.action }}
+      working-directory: .
+      var-file: production.tfvars
+      state-resource-group: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+      state-storage-account: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+      plan-environment: infrastructure-plan
+      apply-environment: infrastructure
+      azure-client-id: ${{ vars.AZURE_INFRA_CLIENT_ID }}
+      azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+      azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+  iac:
+    name: IaC scan (Checkov)
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkov
+        uses: diegodevquiroz/mbco-devsecops-challenge-workflows/actions/checkov-scan@main
+        with:
+          framework: terraform
+
+  # Idempotente. Corre en infrastructure-plan (sin segunda aprobación): no destruye nada y solo converge al estado declarado.
+  bootstrap:
+    name: AKS bootstrap
+    needs: terraform
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.action == 'apply' }}
+    uses: diegodevquiroz/mbco-devsecops-challenge-workflows/.github/workflows/aks-bootstrap.yml@main
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      environment: infrastructure-plan
+      aks-cluster-name: aks-mbco-reto
+      aks-resource-group: rg-mbco-reto
+      namespace: mbco-reto-ns
+      azure-client-id: ${{ vars.AZURE_INFRA_CLIENT_ID }}
+      azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+      azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}

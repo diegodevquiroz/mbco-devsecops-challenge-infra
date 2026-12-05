@@ -1,0 +1,34 @@
+# IDE / SO
+.idea/
+.vscode/
+.DS_Store
+
+# Credenciales locales (nunca versionar)
+.env
+.env.*
+*.pem
+*.key
+kubeconfig
+*.kubeconfig
+.azure/
+
+# Terraform: state, planes y caché nunca se versionan (el state vive en Azure Storage).
+# production.tfvars es la única fuente de variables y sí se versiona (sin secretos).
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+terraform.tfvars
+*.auto.tfvars
+
+# Reportes locales de escaneo
+.iac-reports/
+*.sarif
+.venv*/
