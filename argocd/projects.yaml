@@ -1,0 +1,71 @@
+# Gobierno de Argo CD (lo aplica el job AKS bootstrap; cambiarlo requiere PR aquí y un apply aprobado).
+#   default        -> bloqueado: un Application sin proyecto explícito no puede desplegar nada.
+#   platform       -> solo para el Application raíz: crea objetos Application en argocd desde el repo deploy.
+#   mbco-reto      -> aplicaciones: repos permitidos, un único namespace destino y solo los kinds del chart.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: []
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: "Application raíz (app of apps). Solo objetos Application en el namespace argocd."
+  sourceRepos:
+    - https://github.com/diegodevquiroz/mbco-devsecops-challenge-deploy.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: argoproj.io, kind: Application}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: mbco-reto
+  namespace: argocd
+spec:
+  description: "Aplicaciones del reto. Una imagen llega solo por un PR de promoción aprobado."
+  sourceRepos:
+    - https://github.com/diegodevquiroz/mbco-devsecops-challenge-deploy.git
+    - https://github.com/diegodevquiroz/mbco-devsecops-challenge-app.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: mbco-reto-ns
+  # Solo lo que genera el chart standard-app: nada de Secrets, RBAC, CRDs ni recursos de clúster.
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: apps, kind: Deployment}
+    - {group: "", kind: Service}
+    - {group: "", kind: ConfigMap}
+    - {group: "", kind: ServiceAccount}
+    - {group: networking.k8s.io, kind: Ingress}
+    - {group: networking.k8s.io, kind: NetworkPolicy}
+    - {group: autoscaling, kind: HorizontalPodAutoscaler}
+    - {group: batch, kind: Job}
+  orphanedResources:
+    warn: true
+  roles:
+    - name: developer
+      description: "Equipo de desarrollo: solo lectura."
+      policies:
+        - p, proj:mbco-reto:developer, applications, get, mbco-reto/*, allow
+      # Con SSO (Entra ID): object ID del grupo. Sin SSO no tiene efecto.
+      groups: []  # <OBJECT_ID_GRUPO_ENTRA_DESARROLLO>
+    - name: operator
+      description: "Operaciones: ver, sincronizar y reiniciar."
+      policies:
+        - p, proj:mbco-reto:operator, applications, get, mbco-reto/*, allow
+        - p, proj:mbco-reto:operator, applications, sync, mbco-reto/*, allow
+        - p, proj:mbco-reto:operator, applications, action/apps/Deployment/restart, mbco-reto/*, allow
+      groups: []  # <OBJECT_ID_GRUPO_ENTRA_OPERACIONES>

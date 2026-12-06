@@ -1,0 +1,22 @@
+# Application raíz (app of apps): sincroniza argocd/applications/ del repo deploy, donde vive un Application por
+# servicio. Lo aplica el job AKS bootstrap; después, dar de alta un servicio es un PR en el repo deploy.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-apps
+  namespace: argocd
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/diegodevquiroz/mbco-devsecops-challenge-deploy.git
+    # main protegida (PR con revisión + CODEOWNERS). Los charts que usan esos Applications van fijados por tag.
+    targetRevision: main
+    path: argocd/applications
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      # Sin prune: borrar un archivo por error no elimina una aplicación. La baja se confirma a mano en Argo CD.
+      prune: false
+      selfHeal: true

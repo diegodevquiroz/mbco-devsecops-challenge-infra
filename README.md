@@ -46,6 +46,9 @@ backend.tf providers.tf versions.tf main.tf locals.tf variables.tf
 networking.tf acr.tf aks.tf rbac.tf outputs.tf
 production.tfvars           # única fuente de variables (no sensibles, versionadas)
 bootstrap/bootstrap.sh      # configuración única: state, identidades OIDC y roles
+argocd/                     # gobierno de Argo CD (lo aplica el bootstrap)
+  projects.yaml             #   AppProjects: default bloqueado, platform, mbco-reto
+  root-app.yaml             #   Application raíz platform-apps -> argocd/applications del repo deploy
 ```
 
 ## 4. Workflow
@@ -181,6 +184,7 @@ Lo instala el job `AKS bootstrap` tras cada apply. Se configura en `infra.yml`:
 | `argocd-chart-version` | `10.20.4` (Argo CD v3.6.4) | Versión instalada. Vacío = sin Argo CD |
 | `argocd-public` | `true` | UI en `https://<IP del Ingress>/argocd`. `false` = sin Ingress, solo port-forward |
 | `argocd-allowed-cidrs` | `''` | IPs permitidas en la UI pública (p. ej. `203.0.113.10/32`). Vacío = cualquier IP |
+| `argocd-apps-path` | `argocd` | Carpeta de este repo con el gobierno de Argo CD; el bootstrap la aplica con `kubectl apply -n argocd`. Vacío = no aplica nada |
 
 Cambiar un valor y lanzar `apply` aplica el cambio; con `false` el bootstrap borra el Ingress.
 
@@ -195,6 +199,15 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 ```
 
 Leerla requiere tu object ID en `cluster_admin_object_ids` de `production.tfvars` y un apply. Con `argocd-public: false`, la UI queda en `https://localhost:8080` tras `kubectl -n argocd port-forward svc/argocd-server 8080:443`.
+
+**Aplicaciones (GitOps):** este repo solo contiene el **gobierno**; los servicios se dan de alta en el [repo deploy](https://github.com/diegodevquiroz/mbco-devsecops-challenge-deploy).
+
+| Archivo | Qué hace |
+|---|---|
+| `projects.yaml` | `default` bloqueado (sin repos ni destinos). `platform`: solo objetos `Application` en `argocd` desde el repo deploy. `mbco-reto`: repos deploy y app, solo el namespace `mbco-reto-ns` (lo crea el bootstrap con Pod Security `restricted`) y solo los kinds del chart `standard-app` (sin Secrets, RBAC ni recursos de clúster); roles `developer` (lectura) y `operator` con grupos de Entra ID como placeholder |
+| `root-app.yaml` | Application `platform-apps` (app of apps): sincroniza `argocd/applications/` del repo deploy en `main`. `selfHeal` sí, `prune` no: borrar un archivo por error no elimina una aplicación |
+
+Cada `Application` del repo deploy combina el chart `standard-app` (fijado por tag `standard-app-vX.Y.Z`) con `deploy/deploy.yaml` del repo de la app (*multiple sources*). Los repos son públicos, así que Argo CD no necesita credenciales de Git; para repos privados, ver `docs/argocd-integration.md` del repo deploy. Un repo de aplicación nuevo requiere añadirlo a `sourceRepos` de los AppProjects (PR aquí + apply).
 
 **Después del primer acceso:** cambiar la contraseña de `admin` (*User Info › Update Password*) y borrar el secret inicial con `kubectl -n argocd delete secret argocd-initial-admin-secret`.
 
@@ -237,7 +250,7 @@ curl -I http://mbco-reto-app.brazilsouth.cloudapp.azure.com
 **API Server vs URL pública:** el FQDN del API Server de AKS (`*.hcp.brazilsouth.azmk8s.io`, salida de `az aks show --query fqdn`) es el plano de control: lo usan kubectl y Helm, protegido con Entra ID. El FQDN `cloudapp.azure.com` es el plano de datos: llega a Ingress NGINX y de ahí a las aplicaciones.
 
 **Limitaciones:**
-- El DNS no crea rutas. Sin un Ingress que coincida, NGINX responde 404. Hoy solo existe el Ingress de Argo CD (`/argocd`); el de la aplicación lo traerá su despliegue.
+- El DNS no crea rutas. Sin un Ingress que coincida, NGINX responde 404. Existen el Ingress de Argo CD (`/argocd`) y, tras el primer sync, el de la aplicación (`/`, sin host).
 - No hay TLS válido: NGINX usa un certificado autofirmado. Un certificado público para `cloudapp.azure.com` requiere cert-manager con Let's Encrypt (HTTP-01).
 - Si se destruye el Service (o el clúster), la IP y su label se liberan. Al recrearlos, la IP cambia pero el FQDN se mantiene si el label sigue libre.
 
@@ -263,6 +276,8 @@ El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terrafor
 | La IP del Ingress no responde (timeout) | El NSG de la subnet (`nsg-aks`) bloquea la entrada desde Internet | Debe existir la regla `AllowIngressHttpInbound` (80/443) de `networking.tf` |
 | Bootstrap sin IP de Ingress | LB de NGINX sin aprovisionar | `kubectl get svc -n ingress-nginx` y revisar los events del job |
 | Argo CD no queda listo (timeout) | Falta de CPU/memoria en el nodo único | `kubectl get pods -n argocd` y `kubectl describe` del pod pendiente; subir `node_count` o el tamaño |
+| `Application` en `Unknown` / `ComparisonError` | El tag del chart no existe aún en el repo deploy, o falta un PR de promoción (digest vacío) | Publicar el tag `standard-app-v1.0.0`; mergear el primer PR de promoción del repo app. `kubectl get applications -n argocd` |
+| `... is not permitted in project` | Repo, namespace o kind no autorizado en el AppProject | Revisar `projects.yaml`; los cambios requieren PR + apply |
 
 ## 15. Decisiones técnicas
 

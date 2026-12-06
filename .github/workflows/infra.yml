@@ -76,6 +76,7 @@ jobs:
       namespace: mbco-reto-ns
       ingress-dns-label: mbco-reto-app # FQDN <label>.<región>.cloudapp.azure.com; único en la región; vacío = sin FQDN
       argocd-chart-version: 10.20.4 # Argo CD v3.6.4; vacío = sin Argo CD
+      argocd-apps-path: argocd # gobierno de Argo CD: namespaces, AppProjects y app raíz (GitOps)
       argocd-public: true # UI en https://<IP del Ingress>/argocd; false = solo port-forward
       argocd-allowed-cidrs: '' # p. ej. '203.0.113.10/32'; vacío = cualquier IP
       azure-client-id: ${{ vars.AZURE_INFRA_CLIENT_ID }}
