@@ -217,6 +217,7 @@ El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terrafor
 | Plan rechaza `*_principal_object_id` | Valores que no son GUID en `production.tfvars` | Copiar los object IDs que imprime `bootstrap.sh` |
 | `Saved plan is stale` | El state cambió entre el plan y la aprobación | Volver a ejecutar el workflow |
 | `Forbidden` en kubectl (bootstrap) | `AKS RBAC Cluster Admin` propagándose (~5 min) | Re-ejecutar el job `AKS bootstrap` |
+| La IP del Ingress no responde (timeout) | El NSG de la subnet (`nsg-aks`) bloquea la entrada desde Internet | Debe existir la regla `AllowIngressHttpInbound` (80/443) de `networking.tf` |
 | Bootstrap sin IP de Ingress | LB de NGINX sin aprovisionar | `kubectl get svc -n ingress-nginx` y revisar los events del job |
 | Argo CD no queda listo (timeout) | Falta de CPU/memoria en el nodo único | `kubectl get pods -n argocd` y `kubectl describe` del pod pendiente; subir `node_count` o el tamaño |
 

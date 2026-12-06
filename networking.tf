@@ -25,6 +25,24 @@ resource "azurerm_network_security_group" "aks" {
   tags = var.tags
 }
 
+# El NSG de la subnet se evalúa además del NSG de nodos que gestiona AKS: sin esta regla, DenyAllInBound
+# bloquea el LoadBalancer de Ingress NGINX. Solo HTTP/HTTPS; los nodos no tienen IP pública, así que el único
+# destino alcanzable desde Internet es el frontend del LoadBalancer.
+resource "azurerm_network_security_rule" "ingress_http" {
+  #checkov:skip=CKV_AZURE_160:Ingress público por diseño del reto (HTTP para la validación E2E con curl); sin dominio ni TLS válido.
+  name                        = "AllowIngressHttpInbound"
+  priority                    = 100
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_ranges     = ["80", "443"]
+  source_address_prefix       = "Internet"
+  destination_address_prefix  = "*"
+  resource_group_name         = azurerm_resource_group.main.name
+  network_security_group_name = azurerm_network_security_group.aks.name
+}
+
 # -----------------------------------------------------------------------------
 # AKS Subnet
 # -----------------------------------------------------------------------------
