@@ -1,7 +1,7 @@
 # Infraestructura (plataforma: terraform-apply.yml@main + aks-bootstrap.yml@main). Terraform en la raíz del repo.
 #   Pull request -> fmt + validate + Checkov (sin credenciales ni acceso a Azure).
 #   Manual       -> plan | apply | destroy. Nada se aplica sin ejecución manual y aprobación del environment infrastructure.
-#   Tras un apply -> bootstrap del clúster: nodos Ready, Ingress NGINX y namespace con Pod Security restricted.
+#   Tras un apply -> bootstrap del clúster: nodos Ready, Ingress NGINX, Argo CD y namespace con Pod Security restricted.
 name: Infrastructure
 
 on:
@@ -59,7 +59,7 @@ jobs:
         with:
           framework: terraform
 
-  # Idempotente. Corre en infrastructure-plan (sin segunda aprobación): no destruye nada y solo converge al estado declarado.
+  # Idempotente: Ingress NGINX, Argo CD y namespace. Corre en infrastructure-plan (sin segunda aprobación): no destruye nada y solo converge al estado declarado.
   bootstrap:
     name: AKS bootstrap
     needs: terraform
@@ -73,6 +73,9 @@ jobs:
       aks-cluster-name: aks-mbco-reto
       aks-resource-group: rg-mbco-reto
       namespace: mbco-reto-ns
+      argocd-chart-version: 10.20.4 # Argo CD v3.6.4; vacío = sin Argo CD
+      argocd-public: true # UI en https://<IP del Ingress>/argocd; false = solo port-forward
+      argocd-allowed-cidrs: '' # p. ej. '203.0.113.10/32'; vacío = cualquier IP
       azure-client-id: ${{ vars.AZURE_INFRA_CLIENT_ID }}
       azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
       azure-subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}

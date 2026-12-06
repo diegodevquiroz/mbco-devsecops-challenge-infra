@@ -7,7 +7,7 @@ Este repositorio crea y mantiene con Terraform la infraestructura Azure del reto
 - ACR.
 - AKS `aks-mbco-reto`.
 - Roles RBAC.
-- El bootstrap del clúster: Ingress NGINX y el namespace `mbco-reto-ns` con Pod Security `restricted`.
+- El bootstrap del clúster: Ingress NGINX, Argo CD (GitOps) y el namespace `mbco-reto-ns` con Pod Security `restricted`.
 
 Ninguna operación contra Azure es automática. Plan, apply y destroy se lanzan a mano y el apply y el destroy requieren aprobación.
 
@@ -32,7 +32,7 @@ flowchart TD
     TF -->|plan con cambios| APPROVAL[Environment infrastructure<br/>Required Reviewers]
     APPROVAL --> APPLY[apply del plan guardado]
     APPLY --> RES[Azure<br/>RG · VNet · ACR · AKS · RBAC]
-    APPLY --> BOOT[Reusable aks-bootstrap<br/>kubectl get nodes · Ingress NGINX · namespace]
+    APPLY --> BOOT[Reusable aks-bootstrap<br/>kubectl get nodes · Ingress NGINX · Argo CD · namespace]
     TF <--> ST[(Storage<br/>tfstate · tfplan)]
 ```
 
@@ -103,6 +103,7 @@ terraform plan -var-file=production.tfvars
 | ACR | `acrmbcoreto<sufijo>` | Terraform |
 | AKS | `aks-mbco-reto` (1 nodo `Standard_D2s_v4`) | Terraform |
 | Ingress NGINX | chart 4.15.1, namespace `ingress-nginx` | `aks-bootstrap` |
+| Argo CD | chart 10.20.4 (v3.6.4), namespace `argocd`, UI en `/argocd` del Ingress | `aks-bootstrap` |
 | Namespace | `mbco-reto-ns` (Pod Security `restricted`) | `aks-bootstrap` |
 
 ## 7. OIDC y Federated Credentials
@@ -170,7 +171,35 @@ La condición ABAC limita a la identidad de infraestructura: solo puede asignar 
 5. *Run workflow* → `apply`, aprobar `infrastructure` y verificar el resumen `AKS bootstrap`.
 6. Copiar el output `acr_login_server` como variable `ACR_LOGIN_SERVER` en el repo de la app.
 
-## 11. Destrucción
+## 11. Argo CD
+
+Lo instala el job `AKS bootstrap` tras cada apply. Se configura en `infra.yml`:
+
+| Input | Valor | Efecto |
+|---|---|---|
+| `argocd-chart-version` | `10.20.4` (Argo CD v3.6.4) | Versión instalada. Vacío = sin Argo CD |
+| `argocd-public` | `true` | UI en `https://<IP del Ingress>/argocd`. `false` = sin Ingress, solo port-forward |
+| `argocd-allowed-cidrs` | `''` | IPs permitidas en la UI pública (p. ej. `203.0.113.10/32`). Vacío = cualquier IP |
+
+Cambiar un valor y lanzar `apply` aplica el cambio; con `false` el bootstrap borra el Ingress.
+
+**Acceso:**
+- URL: `https://<IP del Ingress>/argocd`. La IP aparece en el resumen del job `AKS bootstrap`. El navegador avisa del certificado porque NGINX usa uno autofirmado (no hay dominio).
+- Usuario: `admin`.
+- Contraseña: la genera Argo CD al instalarse y la guarda en el secret `argocd-initial-admin-secret`. No está en GitHub ni en este repo.
+
+```bash
+az aks get-credentials -g rg-mbco-reto -n aks-mbco-reto && kubelogin convert-kubeconfig -l azurecli
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+Leerla requiere tu object ID en `cluster_admin_object_ids` de `production.tfvars` y un apply. Con `argocd-public: false`, la UI queda en `https://localhost:8080` tras `kubectl -n argocd port-forward svc/argocd-server 8080:443`.
+
+**Después del primer acceso:** cambiar la contraseña de `admin` (*User Info › Update Password*) y borrar el secret inicial con `kubectl -n argocd delete secret argocd-initial-admin-secret`.
+
+**Seguridad:** con la UI pública, `admin` es una cuenta compartida sin MFA y Argo CD tiene permisos sobre todo el clúster. Conviene limitar `argocd-allowed-cidrs` a tu IP. Para producción: SSO con Entra ID (OIDC), cuenta `admin` deshabilitada y dominio con TLS válido.
+
+## 12. Destrucción
 
 1. *Actions › Infrastructure › Run workflow* → `action: destroy`.
 2. Revisar el plan de destrucción en el resumen del job `Terraform plan (destroy)`.
@@ -178,7 +207,7 @@ La condición ABAC limita a la identidad de infraestructura: solo puede asignar 
 
 El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terraform y sobreviven al destroy. Para eliminarlos se hace manualmente con `az group delete -n rg-mbco-tfstate` y `az ad app delete`.
 
-## 12. Troubleshooting
+## 13. Troubleshooting
 
 | Síntoma | Causa probable | Acción |
 |---|---|---|
@@ -189,8 +218,9 @@ El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terrafor
 | `Saved plan is stale` | El state cambió entre el plan y la aprobación | Volver a ejecutar el workflow |
 | `Forbidden` en kubectl (bootstrap) | `AKS RBAC Cluster Admin` propagándose (~5 min) | Re-ejecutar el job `AKS bootstrap` |
 | Bootstrap sin IP de Ingress | LB de NGINX sin aprovisionar | `kubectl get svc -n ingress-nginx` y revisar los events del job |
+| Argo CD no queda listo (timeout) | Falta de CPU/memoria en el nodo único | `kubectl get pods -n argocd` y `kubectl describe` del pod pendiente; subir `node_count` o el tamaño |
 
-## 13. Decisiones técnicas
+## 14. Decisiones técnicas
 
 - **Repo de infraestructura propio:** separa el ciclo de vida de la infraestructura del de la app. Cada repo tiene sus variables, environments y una identidad OIDC que solo confía en él.
 - **Ejecución solo manual:** un merge nunca cambia Azure. Cualquier cambio es un plan revisado y aprobado explícitamente.
@@ -198,4 +228,5 @@ El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terrafor
 - **Bootstrap de AKS sin segunda aprobación:** es idempotente y no destructivo, y solo corre tras un apply aprobado.
 - **ACR Basic y AKS Free:** coste mínimo. Las funciones Premium se dejaron fuera y su skip en Checkov está justificado inline.
 - **API server y ACR públicos:** los runners hospedados no tienen IPs fijas. El acceso se protege con Entra ID + Azure RBAC y sin cuentas locales. La evolución natural son runners self-hosted dentro de la VNet.
+- **Argo CD en el bootstrap y no en Terraform:** Terraform no necesita credenciales del clúster (providers helm/kubernetes) y el apply queda solo para Azure. Argo CD sincroniza las apps en modelo *pull*, así que GitHub no necesita acceso de escritura al clúster para desplegar.
 - **Ingress NGINX:** lo exige el reto. El proyecto upstream está retirado y el chart va fijado en 4.15.1. A futuro conviene migrar a Gateway API o a *application routing* de AKS.
