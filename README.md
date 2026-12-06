@@ -102,7 +102,8 @@ terraform plan -var-file=production.tfvars
 | Resource Group | `rg-mbco-reto` (brazilsouth) | Terraform |
 | ACR | `acrmbcoreto<sufijo>` | Terraform |
 | AKS | `aks-mbco-reto` (1 nodo `Standard_D2s_v4`) | Terraform |
-| Ingress NGINX | chart 4.15.1, namespace `ingress-nginx` | `aks-bootstrap` |
+| Ingress NGINX | chart 4.15.1, namespace `ingress-nginx`; IP pública Standard estática creada por su Service `LoadBalancer` | `aks-bootstrap` |
+| FQDN público | `mbco-reto-app.brazilsouth.cloudapp.azure.com` (DNS label sobre la IP del Ingress) | `aks-bootstrap` |
 | Argo CD | chart 10.20.4 (v3.6.4), namespace `argocd`, UI en `/argocd` del Ingress | `aks-bootstrap` |
 | Namespace | `mbco-reto-ns` (Pod Security `restricted`) | `aks-bootstrap` |
 
@@ -184,7 +185,7 @@ Lo instala el job `AKS bootstrap` tras cada apply. Se configura en `infra.yml`:
 Cambiar un valor y lanzar `apply` aplica el cambio; con `false` el bootstrap borra el Ingress.
 
 **Acceso:**
-- URL: `https://<IP del Ingress>/argocd`. La IP aparece en el resumen del job `AKS bootstrap`. El navegador avisa del certificado porque NGINX usa uno autofirmado (no hay dominio).
+- URL: `https://<FQDN>/argocd` (o la IP). Ambos aparecen en el resumen del job `AKS bootstrap`. El navegador avisa del certificado porque NGINX usa uno autofirmado (no hay dominio).
 - Usuario: `admin`.
 - Contraseña: la genera Argo CD al instalarse y la guarda en el secret `argocd-initial-admin-secret`. No está en GitHub ni en este repo.
 
@@ -199,7 +200,48 @@ Leerla requiere tu object ID en `cluster_admin_object_ids` de `production.tfvars
 
 **Seguridad:** con la UI pública, `admin` es una cuenta compartida sin MFA y Argo CD tiene permisos sobre todo el clúster. Conviene limitar `argocd-allowed-cidrs` a tu IP. Para producción: SSO con Entra ID (OIDC), cuenta `admin` deshabilitada y dominio con TLS válido.
 
-## 12. Destrucción
+## 12. DNS público (FQDN)
+
+```mermaid
+flowchart LR
+    U((Usuario)) -->|mbco-reto-app.brazilsouth.cloudapp.azure.com| DNS[Azure DNS<br/>cloudapp.azure.com]
+    DNS -->|A| PIP[IP pública Standard estática<br/>Service LoadBalancer]
+    PIP --> LB[Azure Load Balancer] --> NGINX[Ingress NGINX]
+    NGINX -->|Ingress /argocd| ARGO[argocd-server]
+    NGINX -->|Ingress de la app| SVC[Service] --> PODS[Pods]
+```
+
+**Cómo se genera:**
+- La IP pública no la crea Terraform: la crea el Service `LoadBalancer` de Ingress NGINX en el resource group `MC_…`.
+- El bootstrap declara la anotación `service.beta.kubernetes.io/azure-dns-label-name` en ese Service (valores Helm). El cloud provider de AKS pone el label en **esa misma IP**: no crea otra ni la recrea.
+- Azure publica `<label>.<región>.cloudapp.azure.com`. La región sale del recurso, no se escribe en el código.
+- El bootstrap lee el FQDN del recurso Azure (`dnsSettings.fqdn`) y verifica que resuelva a la IP y que el puerto 80 responda. El resultado queda en el resumen del job y en el output `ingress-fqdn` del reusable.
+
+**Configuración** (`infra.yml`, job `bootstrap`):
+
+| Input | Valor | Notas |
+|---|---|---|
+| `ingress-dns-label` | `mbco-reto-app` | Único en la región. 3-63 caracteres: minúsculas, números y guiones. Vacío = sin FQDN |
+
+Cambiar el label y lanzar `apply` lo actualiza sobre la misma IP; el nombre anterior deja de resolver.
+
+**Verificación:**
+
+```bash
+kubectl get svc ingress-nginx-controller -n ingress-nginx
+kubectl get ingress -A
+nslookup mbco-reto-app.brazilsouth.cloudapp.azure.com
+curl -I http://mbco-reto-app.brazilsouth.cloudapp.azure.com
+```
+
+**API Server vs URL pública:** el FQDN del API Server de AKS (`*.hcp.brazilsouth.azmk8s.io`, salida de `az aks show --query fqdn`) es el plano de control: lo usan kubectl y Helm, protegido con Entra ID. El FQDN `cloudapp.azure.com` es el plano de datos: llega a Ingress NGINX y de ahí a las aplicaciones.
+
+**Limitaciones:**
+- El DNS no crea rutas. Sin un Ingress que coincida, NGINX responde 404. Hoy solo existe el Ingress de Argo CD (`/argocd`); el de la aplicación lo traerá su despliegue.
+- No hay TLS válido: NGINX usa un certificado autofirmado. Un certificado público para `cloudapp.azure.com` requiere cert-manager con Let's Encrypt (HTTP-01).
+- Si se destruye el Service (o el clúster), la IP y su label se liberan. Al recrearlos, la IP cambia pero el FQDN se mantiene si el label sigue libre.
+
+## 13. Destrucción
 
 1. *Actions › Infrastructure › Run workflow* → `action: destroy`.
 2. Revisar el plan de destrucción en el resumen del job `Terraform plan (destroy)`.
@@ -207,7 +249,7 @@ Leerla requiere tu object ID en `cluster_admin_object_ids` de `production.tfvars
 
 El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terraform y sobreviven al destroy. Para eliminarlos se hace manualmente con `az group delete -n rg-mbco-tfstate` y `az ad app delete`.
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 | Síntoma | Causa probable | Acción |
 |---|---|---|
@@ -217,11 +259,12 @@ El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terrafor
 | Plan rechaza `*_principal_object_id` | Valores que no son GUID en `production.tfvars` | Copiar los object IDs que imprime `bootstrap.sh` |
 | `Saved plan is stale` | El state cambió entre el plan y la aprobación | Volver a ejecutar el workflow |
 | `Forbidden` en kubectl (bootstrap) | `AKS RBAC Cluster Admin` propagándose (~5 min) | Re-ejecutar el job `AKS bootstrap` |
+| Bootstrap: `La IP … no tiene DNS label` | El label ya lo usa otra IP en la región | Elegir otro `ingress-dns-label` |
 | La IP del Ingress no responde (timeout) | El NSG de la subnet (`nsg-aks`) bloquea la entrada desde Internet | Debe existir la regla `AllowIngressHttpInbound` (80/443) de `networking.tf` |
 | Bootstrap sin IP de Ingress | LB de NGINX sin aprovisionar | `kubectl get svc -n ingress-nginx` y revisar los events del job |
 | Argo CD no queda listo (timeout) | Falta de CPU/memoria en el nodo único | `kubectl get pods -n argocd` y `kubectl describe` del pod pendiente; subir `node_count` o el tamaño |
 
-## 14. Decisiones técnicas
+## 15. Decisiones técnicas
 
 - **Repo de infraestructura propio:** separa el ciclo de vida de la infraestructura del de la app. Cada repo tiene sus variables, environments y una identidad OIDC que solo confía en él.
 - **Ejecución solo manual:** un merge nunca cambia Azure. Cualquier cambio es un plan revisado y aprobado explícitamente.
@@ -230,4 +273,5 @@ El storage del state y las identidades (`bootstrap.sh`) quedan fuera de Terrafor
 - **ACR Basic y AKS Free:** coste mínimo. Las funciones Premium se dejaron fuera y su skip en Checkov está justificado inline.
 - **API server y ACR públicos:** los runners hospedados no tienen IPs fijas. El acceso se protege con Entra ID + Azure RBAC y sin cuentas locales. La evolución natural son runners self-hosted dentro de la VNet.
 - **Argo CD en el bootstrap y no en Terraform:** Terraform no necesita credenciales del clúster (providers helm/kubernetes) y el apply queda solo para Azure. Argo CD sincroniza las apps en modelo *pull*, así que GitHub no necesita acceso de escritura al clúster para desplegar.
+- **FQDN por anotación del Service y no por Terraform:** la IP la crea Kubernetes. Gestionarla con Terraform implicaría crear otra IP (cambia la dirección) y dar permisos de red extra a la identidad del clúster. La anotación aplica el label sobre la IP existente, es declarativa (valores Helm) y no requiere permisos nuevos. Por eso no hay outputs de Terraform para el FQDN: el recurso no pertenece al state.
 - **Ingress NGINX:** lo exige el reto. El proyecto upstream está retirado y el chart va fijado en 4.15.1. A futuro conviene migrar a Gateway API o a *application routing* de AKS.

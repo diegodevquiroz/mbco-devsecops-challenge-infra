@@ -1,7 +1,8 @@
 # Infraestructura (plataforma: terraform-apply.yml@main + aks-bootstrap.yml@main). Terraform en la raíz del repo.
 #   Pull request -> fmt + validate + Checkov (sin credenciales ni acceso a Azure).
 #   Manual       -> plan | apply | destroy. Nada se aplica sin ejecución manual y aprobación del environment infrastructure.
-#   Tras un apply -> bootstrap del clúster: nodos Ready, Ingress NGINX, Argo CD y namespace con Pod Security restricted.
+#   Tras un apply -> bootstrap del clúster: nodos Ready, Ingress NGINX (+ DNS label de Azure), Argo CD y namespace
+#                    con Pod Security restricted. El FQDN verificado queda en el resumen del job AKS bootstrap.
 name: Infrastructure
 
 on:
@@ -73,6 +74,7 @@ jobs:
       aks-cluster-name: aks-mbco-reto
       aks-resource-group: rg-mbco-reto
       namespace: mbco-reto-ns
+      ingress-dns-label: mbco-reto-app # FQDN <label>.<región>.cloudapp.azure.com; único en la región; vacío = sin FQDN
       argocd-chart-version: 10.20.4 # Argo CD v3.6.4; vacío = sin Argo CD
       argocd-public: true # UI en https://<IP del Ingress>/argocd; false = solo port-forward
       argocd-allowed-cidrs: '' # p. ej. '203.0.113.10/32'; vacío = cualquier IP
