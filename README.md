@@ -204,7 +204,7 @@ Leerla requiere tu object ID en `cluster_admin_object_ids` de `production.tfvars
 
 | Archivo | Qué hace |
 |---|---|
-| `projects.yaml` | `default` bloqueado (sin repos ni destinos). `platform`: solo objetos `Application` en `argocd` desde el repo deploy. `mbco-reto`: repos deploy y app, solo el namespace `mbco-reto-ns` (lo crea el bootstrap con Pod Security `restricted`) y solo los kinds del chart `standard-app` (sin Secrets, RBAC ni recursos de clúster); roles `developer` (lectura) y `operator` con grupos de Entra ID como placeholder |
+| `projects.yaml` | `default` bloqueado (sin repos ni destinos). `platform`: solo objetos `Application` en `argocd` desde el repo deploy. `mbco-reto`: repos deploy y app, solo el namespace `mbco-reto-ns` (lo crea el bootstrap con Pod Security `restricted`) y solo los kinds del chart `standard-app` más `ReplicaSet` y `Pod` para verlos en el árbol y leer logs (sin Secrets, RBAC ni recursos de clúster); roles `developer` (lectura y logs) y `operator` con grupos de Entra ID como placeholder |
 | `root-app.yaml` | Application `platform-apps` (app of apps): sincroniza `argocd/applications/` del repo deploy en `main`. `selfHeal` sí, `prune` no: borrar un archivo por error no elimina una aplicación |
 
 Cada `Application` del repo deploy combina el chart `standard-app` (fijado por tag `standard-app-vX.Y.Z`) con `deploy/deploy.yaml` del repo de la app (*multiple sources*). Los repos son públicos, así que Argo CD no necesita credenciales de Git; para repos privados, ver `docs/argocd-integration.md` del repo deploy. Un repo de aplicación nuevo requiere añadirlo a `sourceRepos` de los AppProjects (PR aquí + apply).

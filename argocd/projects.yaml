@@ -43,9 +43,13 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: mbco-reto-ns
   # Solo lo que genera el chart standard-app: nada de Secrets, RBAC, CRDs ni recursos de clúster.
+  # ReplicaSet y Pod no los genera el chart, pero Argo CD oculta del árbol (y de la vista de logs) los recursos
+  # hijos que el proyecto no permite. Pod Security "restricted" sigue aplicando a cualquier Pod.
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - {group: apps, kind: Deployment}
+    - {group: apps, kind: ReplicaSet}
+    - {group: "", kind: Pod}
     - {group: "", kind: Service}
     - {group: "", kind: ConfigMap}
     - {group: "", kind: ServiceAccount}
@@ -57,15 +61,17 @@ spec:
     warn: true
   roles:
     - name: developer
-      description: "Equipo de desarrollo: solo lectura."
+      description: "Equipo de desarrollo: solo lectura y logs."
       policies:
         - p, proj:mbco-reto:developer, applications, get, mbco-reto/*, allow
+        - p, proj:mbco-reto:developer, logs, get, mbco-reto/*, allow
       # Con SSO (Entra ID): object ID del grupo. Sin SSO no tiene efecto.
       groups: []  # <OBJECT_ID_GRUPO_ENTRA_DESARROLLO>
     - name: operator
-      description: "Operaciones: ver, sincronizar y reiniciar."
+      description: "Operaciones: ver, logs, sincronizar y reiniciar."
       policies:
         - p, proj:mbco-reto:operator, applications, get, mbco-reto/*, allow
         - p, proj:mbco-reto:operator, applications, sync, mbco-reto/*, allow
         - p, proj:mbco-reto:operator, applications, action/apps/Deployment/restart, mbco-reto/*, allow
+        - p, proj:mbco-reto:operator, logs, get, mbco-reto/*, allow
       groups: []  # <OBJECT_ID_GRUPO_ENTRA_OPERACIONES>
