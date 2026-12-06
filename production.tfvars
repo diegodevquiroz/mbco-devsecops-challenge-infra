@@ -15,5 +15,5 @@ deploy_principal_object_id  = "32294b22-ae78-4362-87c4-cf98f8468079"
 #  -o table
 
 cluster_admin_object_ids = [
-    "bc0c82ec-de3a-46e5-8a37-5de00f643bb1"
+  "bc0c82ec-de3a-46e5-8a37-5de00f643bb1"
 ]
