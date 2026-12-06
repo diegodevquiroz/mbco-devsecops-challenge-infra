@@ -220,8 +220,8 @@ flowchart LR
     U((Usuario)) -->|mbco-reto-app.brazilsouth.cloudapp.azure.com| DNS[Azure DNS<br/>cloudapp.azure.com]
     DNS -->|A| PIP[IP pública Standard estática<br/>Service LoadBalancer]
     PIP --> LB[Azure Load Balancer] --> NGINX[Ingress NGINX]
-    NGINX -->|Ingress /argocd| ARGO[argocd-server]
-    NGINX -->|Ingress de la app| SVC[Service] --> PODS[Pods]
+    NGINX -->|/argocd| ARGO[argocd-server]
+    NGINX -->|/mibanco → /| SVC[Service] --> PODS[Pods]
 ```
 
 **Cómo se genera:**
@@ -244,13 +244,15 @@ Cambiar el label y lanzar `apply` lo actualiza sobre la misma IP; el nombre ante
 kubectl get svc ingress-nginx-controller -n ingress-nginx
 kubectl get ingress -A
 nslookup mbco-reto-app.brazilsouth.cloudapp.azure.com
-curl -I http://mbco-reto-app.brazilsouth.cloudapp.azure.com
+curl -k https://mbco-reto-app.brazilsouth.cloudapp.azure.com/mibanco/   # la app
+curl -kI https://mbco-reto-app.brazilsouth.cloudapp.azure.com/argocd/  # Argo CD
 ```
 
 **API Server vs URL pública:** el FQDN del API Server de AKS (`*.hcp.brazilsouth.azmk8s.io`, salida de `az aks show --query fqdn`) es el plano de control: lo usan kubectl y Helm, protegido con Entra ID. El FQDN `cloudapp.azure.com` es el plano de datos: llega a Ingress NGINX y de ahí a las aplicaciones.
 
 **Limitaciones:**
-- El DNS no crea rutas. Sin un Ingress que coincida, NGINX responde 404. Existen el Ingress de Argo CD (`/argocd`) y, tras el primer sync, el de la aplicación (`/`, sin host).
+- El DNS no crea rutas. Sin un Ingress que coincida, NGINX responde 404. Existen el Ingress de Argo CD (`/argocd`, sin host y con el host del FQDN) y, tras el primer sync, el de la aplicación (`/mibanco` con el host del FQDN, reescrito a `/`). `/` del FQDN responde 404.
+- ingress-nginx crea un *server block* por host: si una app declara el host del FQDN, las rutas sin host dejan de responder por ese nombre. Por eso el bootstrap añade al Ingress de Argo CD una regla con el host `<label>.<región>.cloudapp.azure.com` (región leída del AKS).
 - No hay TLS válido: NGINX usa un certificado autofirmado. Un certificado público para `cloudapp.azure.com` requiere cert-manager con Let's Encrypt (HTTP-01).
 - Si se destruye el Service (o el clúster), la IP y su label se liberan. Al recrearlos, la IP cambia pero el FQDN se mantiene si el label sigue libre.
 
